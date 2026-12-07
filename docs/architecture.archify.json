@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "vram-pool: one endpoint, every GPU you own",
+    "output": "architecture.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://github.com/thefiredev-cloud/kodros-vram-pool.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "288ca7bb676102c88c38bf60d2e148cae2a42bcb"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "Client",
+      "sublabel": "agent, editor, app",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 3,
+          "end_line": 3
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "OpenAI-style API",
+      "sublabel": "axum on 127.0.0.1:8100",
+      "tag": "loopback only",
+      "sources": [
+        {
+          "path": "src/api.rs",
+          "line": 23,
+          "end_line": 32
+        },
+        {
+          "path": "src/main.rs",
+          "line": 100,
+          "end_line": 104
+        }
+      ]
+    },
+    {
+      "id": "router",
+      "type": "backend",
+      "label": "Router",
+      "sublabel": "rank healthy backends that list the model",
+      "sources": [
+        {
+          "path": "src/route.rs",
+          "line": 45,
+          "end_line": 51
+        },
+        {
+          "path": "src/route.rs",
+          "line": 81,
+          "end_line": 105
+        }
+      ]
+    },
+    {
+      "id": "proxy",
+      "type": "backend",
+      "label": "Streaming proxy",
+      "sublabel": "unbuffered, retry before first byte, 3 tries",
+      "sources": [
+        {
+          "path": "src/proxy.rs",
+          "line": 126,
+          "end_line": 126
+        },
+        {
+          "path": "src/proxy.rs",
+          "line": 78,
+          "end_line": 78
+        }
+      ]
+    },
+    {
+      "id": "breaker",
+      "type": "security",
+      "label": "Circuit breaker",
+      "sublabel": "one per backend",
+      "sources": [
+        {
+          "path": "src/breaker.rs",
+          "line": 1,
+          "end_line": 1
+        },
+        {
+          "path": "src/breaker.rs",
+          "line": 74,
+          "end_line": 74
+        },
+        {
+          "path": "src/breaker.rs",
+          "line": 111,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "probe",
+      "type": "backend",
+      "label": "Probe loops",
+      "sublabel": "health and free memory on timers",
+      "sources": [
+        {
+          "path": "src/probe.rs",
+          "line": 17,
+          "end_line": 31
+        },
+        {
+          "path": "src/probe.rs",
+          "line": 276,
+          "end_line": 280
+        }
+      ]
+    },
+    {
+      "id": "gpu",
+      "type": "external",
+      "label": "GPU desktop",
+      "sublabel": "llama-server, nvidia-smi for memory",
+      "sources": [
+        {
+          "path": "src/probe.rs",
+          "line": 305,
+          "end_line": 305
+        },
+        {
+          "path": "deploy/pool.toml"
+        }
+      ]
+    },
+    {
+      "id": "mac",
+      "type": "external",
+      "label": "Mac",
+      "sublabel": "llama-server, memory over SSH",
+      "sources": [
+        {
+          "path": "src/probe.rs",
+          "line": 400,
+          "end_line": 401
+        },
+        {
+          "path": "deploy/pool.toml"
+        }
+      ]
+    },
+    {
+      "id": "cluster",
+      "type": "external",
+      "label": "GB10 cluster",
+      "sublabel": "any OpenAI-compatible endpoint",
+      "sources": [
+        {
+          "path": "deploy/pool.toml"
+        }
+      ]
+    },
+    {
+      "id": "studio",
+      "type": "external",
+      "label": "Fleet Studio",
+      "sublabel": "loads a model into one swap slot",
+      "sources": [
+        {
+          "path": "src/swap.rs",
+          "line": 111,
+          "end_line": 117
+        },
+        {
+          "path": "src/fleet.rs",
+          "line": 16,
+          "end_line": 18
+        },
+        {
+          "path": "src/fleet.rs",
+          "line": 172,
+          "end_line": 172
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "vram-pool process",
+      "wraps": [
+        "api",
+        "router",
+        "proxy",
+        "breaker",
+        "probe"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "client",
+      "to": "api",
+      "label": "POST /v1/chat/completions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c2",
+      "from": "api",
+      "to": "router",
+      "label": "model name or auto",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c3",
+      "from": "router",
+      "to": "proxy",
+      "label": "ranked candidates",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c4",
+      "from": "breaker",
+      "to": "proxy",
+      "label": "allow or skip",
+      "variant": "security"
+    },
+    {
+      "id": "c5",
+      "from": "proxy",
+      "to": "gpu",
+      "label": "stream",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c6",
+      "from": "proxy",
+      "to": "mac",
+      "label": "stream"
+    },
+    {
+      "id": "c7",
+      "from": "proxy",
+      "to": "cluster",
+      "label": "stream"
+    },
+    {
+      "id": "c8",
+      "from": "probe",
+      "to": "gpu",
+      "label": "health, free memory",
+      "variant": "dashed"
+    },
+    {
+      "id": "c9",
+      "from": "probe",
+      "to": "mac",
+      "label": "health, SSH memory",
+      "variant": "dashed"
+    },
+    {
+      "id": "c10",
+      "from": "probe",
+      "to": "cluster",
+      "label": "health",
+      "variant": "dashed"
+    },
+    {
+      "id": "c11",
+      "from": "proxy",
+      "to": "studio",
+      "label": "model missing and fits: swap",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Routing",
+      "items": [
+        "Rank by in-flight requests, latency and tokens per second",
+        "A backend that fails before the first byte is replaced, up to 3 tries"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Safety",
+      "items": [
+        "Refuses to bind anything but 127.0.0.1",
+        "The only write is one slot swap through Fleet Studio"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Visibility",
+      "items": [
+        "x-vram-pool-device, -backend and -attempts headers on every reply",
+        "/pool/status, /status page and /metrics"
+      ]
+    }
+  ]
+}

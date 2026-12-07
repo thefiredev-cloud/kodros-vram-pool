@@ -13,20 +13,17 @@ Part of the [Kodros](https://kodros.ai) local AI stack.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  C[Client: agent, editor, app] -->|OpenAI API| P[vram-pool on 127.0.0.1:8100]
-  P --> R[Router: rank by in-flight, latency, tok/s]
-  R --> B1[GPU desktop: llama-server]
-  R --> B2[Mac: llama-server]
-  R --> B3[GB10 cluster: OpenAI endpoint]
-  P -. health every 5 s, memory every 10 s .-> B1 & B2 & B3
-  R -->|model missing, fits| F[Fleet Studio: load into swap slot]
-```
+A client asks for a model; the pool picks the machine that already serves it and streams the reply back.
 
-Static diagram: [docs/architecture.svg](docs/architecture.svg). Step-by-step build: [BUILD.md](BUILD.md).
+![Architecture](docs/architecture.svg)
 
-The router ranks healthy backends that list the requested model and streams the reply back unbuffered. A backend that fails before the first byte is replaced by the next one, up to 3 tries. Each backend has a circuit breaker. Every reply carries `x-vram-pool-device`, `x-vram-pool-backend` and `x-vram-pool-attempts` headers so you can see where it ran.
+1. **One endpoint.** Any OpenAI client talks to `127.0.0.1:8100`. `model` is an id, an alias, or `auto`.
+2. **Rank.** The router keeps backends that are up and list the model, then orders them by in-flight requests, latency and tokens per second.
+3. **Stream.** The reply streams back unbuffered. A backend that fails before the first byte is swapped for the next, up to 3 tries.
+4. **Watch.** Each backend has a circuit breaker. Timer loops probe health and free memory (`nvidia-smi`, SSH to Macs, a fixed figure for clusters).
+5. **Swap.** No backend has the model and it fits? The pool asks Fleet Studio to load it into one swap slot. That is its only write.
+
+Every reply carries `x-vram-pool-device`, `x-vram-pool-backend` and `x-vram-pool-attempts` so you can see where it ran. Walkthrough with source paths: [docs/architecture.md](docs/architecture.md). Step-by-step build: [BUILD.md](BUILD.md).
 
 ## Stack
 
