@@ -13,20 +13,42 @@ Part of the [Kodros](https://kodros.ai) local AI stack.
 
 ## How it works
 
+A client asks for a model; the pool picks the machine that already serves it and streams the reply back.
+
 ```mermaid
 flowchart LR
-  C[Client: agent, editor, app] -->|OpenAI API| P[vram-pool on 127.0.0.1:8100]
-  P --> R[Router: rank by in-flight, latency, tok/s]
-  R --> B1[GPU desktop: llama-server]
-  R --> B2[Mac: llama-server]
-  R --> B3[GB10 cluster: OpenAI endpoint]
-  P -. health every 5 s, memory every 10 s .-> B1 & B2 & B3
-  R -->|model missing, fits| F[Fleet Studio: load into swap slot]
+  subgraph b0["vram-pool process"]
+    api["OpenAI-style API<br/>axum on 127.0.0.1:8100"]
+    router["Router<br/>rank healthy backends that list the model"]
+    proxy["Streaming proxy<br/>unbuffered, retry before first byte, 3 tries"]
+    breaker["Circuit breaker<br/>one per backend"]
+    probe["Probe loops<br/>health and free memory on timers"]
+  end
+  client["Client<br/>agent, editor, app"]
+  gpu["GPU desktop<br/>llama-server, nvidia-smi for memory"]
+  mac["Mac<br/>llama-server, memory over SSH"]
+  cluster["GB10 cluster<br/>any OpenAI-compatible endpoint"]
+  studio["Fleet Studio<br/>loads a model into one swap slot"]
+  client ==>|"POST /v1/chat/completions"| api
+  api ==>|"model name or auto"| router
+  router ==>|"ranked candidates"| proxy
+  breaker -->|"allow or skip"| proxy
+  proxy ==>|"stream"| gpu
+  proxy -->|"stream"| mac
+  proxy -->|"stream"| cluster
+  probe -.->|"health, free memory"| gpu
+  probe -.->|"health, SSH memory"| mac
+  probe -.->|"health"| cluster
+  proxy -.->|"model missing and fits: swap"| studio
 ```
 
-Static diagram: [docs/architecture.svg](docs/architecture.svg). Step-by-step build: [BUILD.md](BUILD.md).
+1. **One endpoint.** Any OpenAI client talks to `127.0.0.1:8100`. `model` is an id, an alias, or `auto`.
+2. **Rank.** The router keeps backends that are up and list the model, then orders them by in-flight requests, latency and tokens per second.
+3. **Stream.** The reply streams back unbuffered. A backend that fails before the first byte is swapped for the next, up to 3 tries.
+4. **Watch.** Each backend has a circuit breaker. Timer loops probe health and free memory (`nvidia-smi`, SSH to Macs, a fixed figure for clusters).
+5. **Swap.** No backend has the model and it fits? The pool asks Fleet Studio to load it into one swap slot. That is its only write.
 
-The router ranks healthy backends that list the requested model and streams the reply back unbuffered. A backend that fails before the first byte is replaced by the next one, up to 3 tries. Each backend has a circuit breaker. Every reply carries `x-vram-pool-device`, `x-vram-pool-backend` and `x-vram-pool-attempts` headers so you can see where it ran.
+Every reply carries `x-vram-pool-device`, `x-vram-pool-backend` and `x-vram-pool-attempts` so you can see where it ran. Walkthrough with source paths: [docs/architecture.md](docs/architecture.md). Step-by-step build: [BUILD.md](BUILD.md).
 
 ## Stack
 
