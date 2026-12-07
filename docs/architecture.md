@@ -2,9 +2,32 @@
 
 vram-pool is one OpenAI-compatible endpoint on `127.0.0.1` that sends each request to whichever machine in your fleet already serves the model, and loads the model into a swap slot when none does.
 
-![vram-pool architecture](architecture.svg)
-
-The diagram is generated with [Archify](https://github.com/tt-a1i/archify) from [architecture.archify.json](architecture.archify.json). Every box cites the source lines it describes, pinned to one commit.
+```mermaid
+flowchart LR
+  subgraph b0["vram-pool process"]
+    api["OpenAI-style API<br/>axum on 127.0.0.1:8100"]
+    router["Router<br/>rank healthy backends that list the model"]
+    proxy["Streaming proxy<br/>unbuffered, retry before first byte, 3 tries"]
+    breaker["Circuit breaker<br/>one per backend"]
+    probe["Probe loops<br/>health and free memory on timers"]
+  end
+  client["Client<br/>agent, editor, app"]
+  gpu["GPU desktop<br/>llama-server, nvidia-smi for memory"]
+  mac["Mac<br/>llama-server, memory over SSH"]
+  cluster["GB10 cluster<br/>any OpenAI-compatible endpoint"]
+  studio["Fleet Studio<br/>loads a model into one swap slot"]
+  client ==>|"POST /v1/chat/completions"| api
+  api ==>|"model name or auto"| router
+  router ==>|"ranked candidates"| proxy
+  breaker -->|"allow or skip"| proxy
+  proxy ==>|"stream"| gpu
+  proxy -->|"stream"| mac
+  proxy -->|"stream"| cluster
+  probe -.->|"health, free memory"| gpu
+  probe -.->|"health, SSH memory"| mac
+  probe -.->|"health"| cluster
+  proxy -.->|"model missing and fits: swap"| studio
+```
 
 ## 1. A client asks for a model
 
@@ -36,7 +59,7 @@ When no backend lists the model and it fits a device, the proxy asks Fleet Studi
 
 Source: `src/swap.rs`, `src/fleet.rs`.
 
-## Same picture as text
+## Same picture, fewer labels
 
 ```mermaid
 flowchart LR
